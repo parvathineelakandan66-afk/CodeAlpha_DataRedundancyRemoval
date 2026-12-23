@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data Redundancy Removal System</title>
+<style>
+  body { margin:0; padding:20px; font-family:system-ui,sans-serif; background:#eef3f1; color:#14302a; }
+  main { max-width:420px; margin:auto; }
+  h1 { font-size:1.5rem; }
+  label { display:block; margin-top:14px; font-weight:600; }
+  input { width:100%; box-sizing:border-box; padding:12px; font-size:1rem; margin-top:6px; border:1px solid #8aa69d; border-radius:6px; }
+  button { width:100%; margin-top:20px; padding:14px; font-size:1rem; border:0; border-radius:6px; background:#0f6b55; color:#fff; }
+  button:disabled { opacity:.6; }
+  #result { margin-top:18px; padding:14px; border-radius:6px; font-weight:600; }
+  .unique { background:#cdeedb; }
+  .redundant { background:#ffd5d0; }
+  .falsepos { background:#ffeab3; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Data Redundancy Removal System</h1>
+  <p>Only unique, verified records are saved to the cloud database. Use test data only.</p>
+
+  <label for="name">Name</label>
+  <input id="name" autocomplete="off">
+  <label for="email">Email</label>
+  <input id="email" type="email" autocomplete="off">
+  <label for="phone">Phone (10 digits)</label>
+  <input id="phone" inputmode="numeric" autocomplete="off">
+
+  <button id="save">Check and save</button>
+  <div id="result" role="status"></div>
+</main>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
+  import { getFirestore, doc, runTransaction, serverTimestamp }
+    from "https://www.gstatic.com/firebasejs/12.0.0/firebase-firestore.js";
+
+  // Connects this page to your Firebase project
+  const firebaseConfig = {
+    apiKey: "AIzaSyCOIysTb_-qBN9m06iy8PPEjXtoaEOqRCc",
+    authDomain: "codealpha-redundancy-98665.firebaseapp.com",
+    projectId: "codealpha-redundancy-98665",
+    storageBucket: "codealpha-redundancy-98665.firebasestorage.app",
+    messagingSenderId: "226912775307",
+    appId: "1:226912775307:web:46a69fe78bcbc16824b88e"
+  };
+  const db = getFirestore(initializeApp(firebaseConfig));
+
+  const button = document.getElementById("save");
+  const result = document.getElementById("result");
+
+  function show(message, type) {
+    result.textContent = message;
+    result.className = type;
+  }
+
+  button.addEventListener("click", async () => {
+    // 1. Clean the text, so "PRIYA@Gmail.com " equals "priya@gmail.com"
+    const name = document.getElementById("name").value.trim().replace(/\s+/g, " ");
+    const email = document.getElementById("email").value.trim().toLowerCase();
+    const phone = document.getElementById("phone").value.replace(/[\s-]/g, "");
+
+    // 2. Verify the data
+    if (!/^\p{L}[\p{L}\p{M} .]{1,49}$/u.test(name)) return show("Enter a valid name.", "redundant");
+    if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(email)) return show("Enter a valid email.", "redundant");
+    if (!/^\d{10}$/.test(phone)) return show("Enter a 10-digit phone number.", "redundant");
+
+    button.disabled = true;
+    show("Checking...", "");
+
+    // 3. Compare with existing data, then save only if unique
+    const emailRef = doc(db, "customers", email);
+    const phoneRef = doc(db, "phones", phone);
+    const nameRef = doc(db, "names", name.toLowerCase());
+
+    try {
+      const status = await runTransaction(db, async (t) => {
+        const sameEmail = await t.get(emailRef);
+        const samePhone = await t.get(phoneRef);
+        const sameName = await t.get(nameRef);
+
+        if (sameEmail.exists()) return "email";
+        if (samePhone.exists()) return "phone";
+
+        t.set(emailRef, { name, email, phone, createdAt: serverTimestamp() });
+        t.set(phoneRef, { email });
+        if (sameName.exists()) return "falsepos";
+        t.set(nameRef, { name });
+        return "unique";
+      });
+
+      if (status === "email") show("Redundant: this email already exists. Not saved.", "redundant");
+      else if (status === "phone") show("Redundant: this phone number already exists. Not saved.", "redundant");
+      else if (status === "falsepos") show("False positive: the name matches, but email and phone are new. Saved.", "falsepos");
+      else show("Unique: record saved.", "unique");
+    } catch (error) {
+      show("Could not save: " + error.message, "redundant");
+    }
+    button.disabled = false;
+  });
+</script>
+</body>
+</html>
